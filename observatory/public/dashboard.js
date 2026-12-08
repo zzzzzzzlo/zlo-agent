@@ -1,6 +1,7 @@
 import { domainView, el, empty, formatTime, link, overviewView, panel, routeHash, traceList, viewTitles } from './components.js'
 import { traceView } from './trace-view.js'
 import { evaluationView, updateEvaluation } from './evaluation-view.js'
+import { consoleView, stopConsoleStream } from './console-view.js'
 
 const view = document.getElementById('view')
 const title = document.getElementById('page-title')
@@ -264,6 +265,13 @@ function reveal(current, moved) {
 }
 function display(data, trace, evaluations, current, moved) {
   const { view: section } = current
+  if (section !== 'console') stopConsoleStream()
+  if (section === 'console') {
+    if (rendered !== 'console') {
+      swap(consoleView(data.tasks, { request, getToken: () => token, notify: message, refresh }), 'console')
+    }
+    return
+  }
   if (section === 'evaluation') { renderEvaluation(data, evaluations, current); return }
   if (section === 'traces' && current.task) {
     if (!trace) {
@@ -293,7 +301,7 @@ async function refresh({ forced = false, moved = false } = {}) {
   const active = new AbortController()
   controller = active
   reloadButton.disabled = true
-  filters.hidden = current.view === 'evaluation' || (current.view === 'traces' && !!current.task)
+  filters.hidden = current.view === 'console' || current.view === 'evaluation' || (current.view === 'traces' && !!current.task)
   const options = { signal: active.signal }
   const overviewQuery = new URLSearchParams(current.view === 'evaluation' ? undefined
     : current.view === 'traces' && current.task ? { taskId: current.task } : query)

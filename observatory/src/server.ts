@@ -12,10 +12,12 @@ import { buildTrace } from './trace.ts'
 const assets = new Map([
   ['/', 'index.html'], ['/index.html', 'index.html'], ['/styles.css', 'styles.css'], ['/dashboard.js', 'dashboard.js'],
   ['/components.js', 'components.js'], ['/charts.js', 'charts.js'], ['/trace-view.js', 'trace-view.js'], ['/evaluation-view.js', 'evaluation-view.js'],
+  ['/console-view.js', 'console-view.js'],
 ])
 const contentType: Record<string, string> = { html: 'text/html', css: 'text/css', js: 'text/javascript' }
 const tracePath = /^\/api\/tasks\/([^/]+)$/u
 const cancelPath = /^\/api\/evaluations\/([^/]+)\/cancel$/u
+const controlTaskPath = /^\/api\/control\/tasks\/([^/]+)\/(stop|resume|instruction|stream)$/u
 
 function filters(url: URL) {
   const read = (name: string) => {
@@ -37,8 +39,16 @@ function filters(url: URL) {
   return { from, to, taskId, role, provider, model, status }
 }
 
-export function startDashboard(options: { port: number; token: string; database: ObservatoryDatabase; collector: Collector; jobs: EvaluationJobs; model?: string }) {
-  const { port, token, database, collector, jobs, model } = options
+export function startDashboard(options: {
+  port: number
+  token: string
+  database: ObservatoryDatabase
+  collector: Collector
+  jobs: EvaluationJobs
+  model?: string
+  hostControl?: { port: number; token: string }
+}) {
+  const { port, token, database, collector, jobs, model, hostControl } = options
   if (!validLocalToken(token)) throw new Error('Invalid dashboard token')
   const configuration = () => ({ automatic: database.automaticSince() !== null, model })
   const eventCache = new Map<string, { cursor: number; events: TelemetryEvent[] }>()
@@ -69,6 +79,67 @@ export function startDashboard(options: { port: number; token: string; database:
       return
     }
     bearer(req, token)
+    if (url.pathname.startsWith('/api/control/')) {
+      if (!hostControl) throw new HttpError(503, 'Host control bridge is not configured')
+      const targetOrigin = `http://127.0.0.1:${hostControl.port}`
+      const streamMatch = controlTaskPath.exec(url.pathname)
+      if (streamMatch && streamMatch[2] === 'stream' && req.method === 'GET' && isTaskId(streamMatch[1])) {
+        const after = url.searchParams.get('after') ?? '0'
+        const controller = new AbortController()
+        res.once('close', () => controller.abort())
+        try {
+          const upstream = await fetch(`${targetOrigin}/v1/control/tasks/${streamMatch[1]}/stream?after=${encodeURIComponent(after)}`, {
+            headers: { Authorization: `Bearer ${hostControl.token}`, Accept: 'text/event-stream' },
+            signal: controller.signal,
+            redirect: 'error',
+          })
+          if (!upstream.ok || !upstream.body) throw new HttpError(upstream.status || 502, 'Host stream unavailable')
+          res.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache, no-transform',
+            connection: 'keep-alive',
+          })
+          const reader = upstream.body.getReader()
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done || res.writableEnded) break
+              res.write(value)
+            }
+          } finally {
+            reader.releaseLock()
+            if (!res.writableEnded) res.end()
+          }
+        } catch (error) {
+          if (error instanceof HttpError) throw error
+          if (!res.headersSent) throw new HttpError(502, 'Host stream disconnected')
+        }
+        return
+      }
+      const upstreamPath = url.pathname.replace(/^\/api\/control\//u, '/v1/control/')
+      if (upstreamPath !== '/v1/control/tasks' && upstreamPath !== '/v1/control/jev' && !(streamMatch && isTaskId(streamMatch[1]))) {
+        throw new HttpError(404, 'Unknown control route')
+      }
+      const method = req.method === 'POST' ? 'POST' : req.method === 'GET' ? 'GET' : undefined
+      if (!method) throw new HttpError(405, 'Unsupported method')
+      const body = method === 'POST' ? await bodyRecord(req).catch(() => ({})) : undefined
+      const upstream = await fetch(targetOrigin + upstreamPath, {
+        method,
+        headers: {
+          Authorization: `Bearer ${hostControl.token}`,
+          Accept: 'application/json',
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(15_000),
+        redirect: 'error',
+      }).catch(() => { throw new HttpError(502, 'Host control endpoint unreachable') })
+      const text = await upstream.text()
+      let parsed: unknown
+      try { parsed = JSON.parse(text) } catch { parsed = { error: text || 'Host control error' } }
+      json(res, parsed, upstream.status)
+      return
+    }
     if (url.pathname === '/api/overview' && req.method === 'GET') {
       const filter = filters(url)
       const tasks = filter.taskId ? [database.task(filter.taskId)].filter(task => task !== undefined) : database.tasks()

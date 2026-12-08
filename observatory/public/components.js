@@ -5,7 +5,7 @@ const currencyFormat = new Intl.NumberFormat('zh-CN', { style: 'currency', curre
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' })
 
 export const viewTitles = {
-  overview: '运行总览', traces: '任务与追踪', models: '模型与资源', tools: '工具与可靠性',
+  console: '任务控制台', overview: '运行总览', traces: '任务与追踪', models: '模型与资源', tools: '工具与可靠性',
   memory: '记忆与上下文', judgment: 'Judgment', evaluation: '独立评估',
 }
 const domainNames = {

@@ -39,7 +39,16 @@ async function run() {
   const jobs = new EvaluationJobs(database, source, evaluator)
   const collector = new Collector(database, source, task => jobs.observe(task))
   try {
-    const dashboard = await startDashboard({ port: localPort(env.ZLO_OBSERVATORY_PORT, 4558), token, database, collector, jobs, model })
+    const telemetryPort = localPort(env.ZLO_TELEMETRY_PORT, 4557)
+    const dashboard = await startDashboard({
+      port: localPort(env.ZLO_OBSERVATORY_PORT, 4558),
+      token,
+      database,
+      collector,
+      jobs,
+      model,
+      hostControl: { port: telemetryPort, token: hostToken },
+    })
     collector.start()
     // The fragment bootstraps this local browser session and is never sent in the HTTP URL.
     process.stdout.write(`Open Zlo Observatory at ${dashboard.origin}/#token=${token}\n`)

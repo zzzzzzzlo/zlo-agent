@@ -108,7 +108,7 @@ async function startHost(args: string[], bootstrap?: AsyncIterator<string>): Pro
 async function serveHost(host: LocalAgentHost, runtimeId: HostMode, desktop: boolean): Promise<void> {
   const token = process.env.ZLO_TELEMETRY_TOKEN
   const telemetry = token ? Promise.resolve().then(() => startTelemetryHttp(host, {
-    port: localPort(process.env.ZLO_TELEMETRY_PORT, 4557), token,
+    port: localPort(process.env.ZLO_TELEMETRY_PORT, 4557), token, enableControl: process.env.ZLO_CONTROL_HTTP !== '0',
   })).catch(() => { writeHostDiagnostic('host.telemetry_unavailable') }) : undefined
   const subscriptions = new Map<string, () => void>()
   const conversationSubscriptions = new Map<string, () => void>()
