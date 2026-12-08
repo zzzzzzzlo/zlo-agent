@@ -4,7 +4,6 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { mkdir, open, readFile, realpath } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { InMemoryCredentialStore, type AssistantMessage, type ImageContent } from '@earendil-works/pi-ai'
-import { xaiProvider } from '@earendil-works/pi-ai/providers/xai'
 import {
   createAgentSession,
   estimateTokens,
@@ -18,16 +17,9 @@ import type { AgentExecution, ExecutionConfig, ExecutionResult, ExecutionSession
 import { fetchProviderCatalog, isProviderId, managedProviderIds, providerName, validProviderKey } from './model-management.ts'
 import type { ProviderCatalog } from './model-management.ts'
 import type { ManagedModel, ManagedProvider, ProviderId } from '../../shared/contracts/management.ts'
-import type { ChatGptSession } from '../../shared/contracts/chatgpt.ts'
-import { chatGptResponsesFetch, chatGptResponsesPayload } from './chatgpt-responses.ts'
 import { codingResources } from './coding-resources.ts'
-import { CustomProviderRegistry, GrokLogin } from './provider-setup.ts'
-import { grokProviderId, isCustomRoute, parseGrokCredential } from '../../shared/contracts/provider-setup.ts'
-import type { CustomProviderCredential, GrokCredential } from '../../shared/contracts/provider-setup.ts'
 
 function fingerprint(key: string): string { return createHash('sha256').update(key).digest('hex') }
-
-function isChatGptProvider(provider: string): boolean { return provider.startsWith('chatgpt-') }
 
 function localRuntime(): Promise<ModelRuntime> {
   return ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
@@ -43,11 +35,6 @@ export class PiExecution implements AgentExecution {
   private readonly validatedKeys = new Map<ProviderId, { fingerprint: string; catalog: ProviderCatalog }>()
   private readonly revisions = new Map<ProviderId, number>()
   private readonly request: typeof fetch
-  private chatGptRuntime?: Promise<ModelRuntime>
-  private chatGptSession?: ChatGptSession
-  private readonly customProviders = new CustomProviderRegistry()
-  readonly grokLogin = new GrokLogin(xaiProvider().auth.oauth!)
-  private grokExpires?: number
 
   constructor(createRuntime?: () => Promise<ModelRuntime>, request: typeof fetch = fetch) {
     this.environmentOnly = createRuntime === undefined
@@ -64,108 +51,29 @@ export class PiExecution implements AgentExecution {
   }
 
   async validateRoute(route: ModelRoute): Promise<void> {
-    await this.resolveModel(await this.runtimeFor(route), route)
+    await this.resolveModel(await this.getRuntime(), route)
   }
 
   async discoverModels(provider?: string): Promise<ModelCandidate[]> {
-    const chatGpt = !provider || isChatGptProvider(provider) ? await this.chatGptModels() : []
-    if (provider && isChatGptProvider(provider)) return chatGpt.filter(({ route }) => route.provider === provider)
     const runtime = await this.getRuntime()
     const candidates = runtime.getModels(provider).filter(model =>
       this.routeEnabled(model.provider) && this.providerAllows(model.provider, model.id) && model.input.includes('text'))
     const authorized = new Set((await Promise.all([...new Set(candidates.map(model => model.provider))].map(async id =>
       await runtime.checkAuth(id).catch(() => undefined) ? id : undefined))).filter(Boolean))
-    return [...candidates.filter(model => authorized.has(model.provider)).map(model => ({
+    return candidates.filter(model => authorized.has(model.provider)).map(model => ({
       route: { provider: model.provider, model: model.id }, contextWindow: model.contextWindow,
       input: model.input, reasoning: model.reasoning,
-      estimatedCost: model.provider === grokProviderId || isCustomRoute(model.provider) ? undefined : model.cost.input + model.cost.output,
-    })), ...chatGpt]
-  }
-
-  async setChatGptSession(session: ChatGptSession | null): Promise<ManagedModel[]> {
-    if (session === null) {
-      this.chatGptSession = undefined
-      if (this.chatGptRuntime) await (await this.chatGptRuntime).removeRuntimeApiKey('openai')
-      return []
-    }
-    if (!session || typeof session.profileId !== 'string' || !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/u.test(session.profileId) ||
-      typeof session.accessToken !== 'string' || !/^[\x21-\x7e]{16,16384}$/u.test(session.accessToken) ||
-      session.accessToken.startsWith('sk-') || !Number.isFinite(session.expiresAt) || session.expiresAt <= Date.now() ||
-      session.expiresAt > Date.now() + 86_400_000 || !Array.isArray(session.models) || session.models.length > 1024 ||
-      !session.models.every(id => typeof id === 'string' && /^[\w.:/-]{1,200}$/u.test(id))) {
-      throw modelUnavailable('Invalid ChatGPT authorization')
-    }
-    try {
-      this.chatGptRuntime ??= localRuntime().catch(error => { this.chatGptRuntime = undefined; throw error })
-      const runtime = await this.chatGptRuntime
-      await runtime.setRuntimeApiKey('openai', session.accessToken)
-      this.chatGptSession = { ...session, models: [...session.models] }
-      const provider = `chatgpt-${session.profileId}`
-      return runtime.getModels('openai').filter(model => this.isChatGptModel(provider, model.id, model.maxTokens) && model.input.includes('text'))
-        .map(model => ({ route: { provider, model: model.id }, name: model.name }))
-    } catch {
-      throw modelUnavailable('Pi could not enable ChatGPT authorization')
-    }
-  }
-
-  private isChatGptModel(provider: string, id: string, maxTokens: number): boolean {
-    const session = this.chatGptSession
-    return !!session && provider === `chatgpt-${session.profileId}` && session.expiresAt > Date.now() && session.models.includes(id) &&
-      Number.isSafeInteger(maxTokens) && maxTokens > 0
-  }
-
-  private async chatGptModels(): Promise<ModelCandidate[]> {
-    if (!this.chatGptRuntime || !this.chatGptSession) return []
-    const runtime = await this.chatGptRuntime
-    if (!this.chatGptSession) return []
-    const provider = `chatgpt-${this.chatGptSession.profileId}`
-    return runtime.getModels('openai').filter(model => this.isChatGptModel(provider, model.id, model.maxTokens) && model.input.includes('text'))
-      .map(model => ({ route: { provider, model: model.id }, contextWindow: model.contextWindow,
-        input: model.input, reasoning: model.reasoning }))
-  }
-
-  private async runtimeFor(route?: ModelRoute): Promise<ModelRuntime> {
-    if (!route || !isChatGptProvider(route.provider)) return this.getRuntime()
-    if (!this.chatGptRuntime || !this.chatGptSession || this.chatGptSession.expiresAt <= Date.now()) {
-      throw modelUnavailable('Sign in with ChatGPT to use its model catalog')
-    }
-    return this.chatGptRuntime
-  }
-
-  async applyCustomProvider(id: string, config: CustomProviderCredential | null) {
-    await this.customProviders.apply(await this.getRuntime(), id, config)
-  }
-
-  testCustomProvider(id: string) { return this.customProviders.test(id, this.request) }
-
-  async setGrokSession(session: GrokCredential | null): Promise<ManagedModel[]> {
-    const runtime = await this.getRuntime()
-    if (session === null) {
-      this.grokExpires = undefined
-      await runtime.removeRuntimeApiKey(grokProviderId)
-      return []
-    }
-    const credential = parseGrokCredential(session)
-    if (!credential || credential.expires <= Date.now()) throw modelUnavailable('Invalid or expired Grok authorization')
-    await runtime.setRuntimeApiKey(grokProviderId, credential.access)
-    this.grokExpires = credential.expires
-    return runtime.getModels(grokProviderId).filter(model => model.input.includes('text'))
-      .map(model => ({ route: { provider: grokProviderId, model: model.id }, name: model.name }))
+      estimatedCost: model.cost.input + model.cost.output,
+    }))
   }
 
   async listProviderAccounts(): Promise<ManagedProvider<string>[]> {
     const runtime = await this.getRuntime()
-    const builtIn = await Promise.all(managedProviderIds.map(async provider => {
+    return Promise.all(managedProviderIds.map(async provider => {
       const credential = this.credentials.get(provider) ??
         (await runtime.checkAuth(provider).catch(() => undefined) ? 'environment' : 'missing')
       return this.providerAccount(runtime, provider, credential, this.catalogs.get(provider))
     }))
-    const grok: ManagedProvider<string>[] = (this.grokExpires ?? 0) > Date.now() ? [{
-      id: grokProviderId, name: 'Grok 订阅', credential: 'stored', connection: 'connected',
-      models: runtime.getModels(grokProviderId).filter(model => model.input.includes('text'))
-        .map(model => ({ route: { provider: grokProviderId, model: model.id }, name: model.name })),
-    }] : []
-    return [...builtIn, ...this.customProviders.summaries(), ...grok]
   }
 
   private providerAccount(runtime: ModelRuntime, provider: ProviderId, credential: ManagedProvider['credential'],
@@ -241,8 +149,6 @@ export class PiExecution implements AgentExecution {
   }
 
   private providerAllows(provider: string, model: string): boolean {
-    if (provider === grokProviderId && (this.environmentOnly || this.grokExpires !== undefined)) return (this.grokExpires ?? 0) > Date.now()
-    if (isCustomRoute(provider)) return this.customProviders.has(provider)
     if (!isProviderId(provider)) return true
     const catalog = this.catalogs.get(provider)
     return this.credentials.get(provider) !== 'missing' && catalog?.connection !== 'unauthorized' &&
@@ -250,16 +156,11 @@ export class PiExecution implements AgentExecution {
   }
 
   private routeEnabled(provider: string): boolean {
-    return !this.environmentOnly || isProviderId(provider) || provider === grokProviderId || this.customProviders.has(provider)
+    return !this.environmentOnly || isProviderId(provider)
   }
 
   private async resolveModel(runtime: ModelRuntime, route?: ModelRoute) {
     if (!route) throw modelUnavailable('Choose a Pi provider and model explicitly')
-    if (isChatGptProvider(route.provider)) {
-      const model = runtime.getModel('openai', route.model)
-      if (!model || !this.isChatGptModel(route.provider, model.id, model.maxTokens)) throw modelUnavailable('Model is unavailable through ChatGPT')
-      return model
-    }
     // These built-ins use direct environment credentials. Bedrock and Vertex can
     // also discover file/profile credentials even with an empty credential store.
     if (!this.routeEnabled(route.provider)) {
@@ -286,7 +187,7 @@ export class PiExecution implements AgentExecution {
     const cwd = await realpath(config.cwd)
     await mkdir(config.sessionDirectory, { recursive: true })
     const directory = await realpath(config.sessionDirectory)
-    const modelRuntime = await this.runtimeFor(config.route)
+    const modelRuntime = await this.getRuntime()
     let model = config.route && await this.resolveModel(modelRuntime, config.route)
     if (!config.session && !model) throw modelUnavailable('Choose a Pi provider and model explicitly')
 
@@ -304,9 +205,7 @@ export class PiExecution implements AgentExecution {
     model ??= await this.resolveModel(modelRuntime, previousRoute && { provider: previousRoute.provider, model: previousRoute.modelId })
     const ref = { id: manager.getSessionId(), path }
     const traceId = config.correlationId ?? randomUUID()
-    const effectiveProvider = config.route?.provider ?? previousRoute?.provider
-    const chatGpt = !!effectiveProvider && isChatGptProvider(effectiveProvider)
-    const route = { provider: chatGpt ? effectiveProvider : model.provider, model: model.id }
+    const route = { provider: model.provider, model: model.id }
     let stopping = false
     const pendingImages = new Map<string, ToolImage[]>()
     const vision = model.input.includes('image')
@@ -360,26 +259,19 @@ export class PiExecution implements AgentExecution {
     }
     const reserve = (estimatedInputTokens: number, maxOutputTokens: number, kind: 'prompt' | 'compaction') => {
       if (stopping) throw new Error('Run is stopping')
-      const allowedOutput = config.reserveRequest?.({ route, estimatedInputTokens, maxOutputTokens, kind, fixedMaxOutputTokens: chatGpt })
+      const allowedOutput = config.reserveRequest?.({ route, estimatedInputTokens, maxOutputTokens, kind, fixedMaxOutputTokens: false })
       emit({ type: 'model.request_started' })
       return allowedOutput ?? maxOutputTokens
     }
     const stream = session.agent.streamFunction
-    const canUseProvider = (provider: string, id: string, maxTokens: number) => chatGpt
-      ? this.isChatGptModel(route.provider, id, maxTokens) : this.providerAllows(provider, id)
-    const chatGptFetch = chatGpt ? chatGptResponsesFetch(this.request) : undefined
-    const customFetch = this.customProviders.has(route.provider) ? this.customProviders.request(route.provider, this.request) : undefined
-    const grokFetch: typeof fetch | undefined = route.provider === grokProviderId ? (input, init) =>
-      this.request(input, { ...init, redirect: 'error' }) : undefined
     session.agent.streamFunction = async (model, context, options) => {
       options?.signal?.throwIfAborted()
-      if (model.provider !== (chatGpt ? 'openai' : route.provider) || model.id !== route.model) {
+      if (model.provider !== route.provider || model.id !== route.model) {
         throw modelUnavailable('Provider route changed inside the session')
       }
-      if (!canUseProvider(model.provider, model.id, model.maxTokens)) throw modelUnavailable('Provider authorization or model is unavailable')
-      // Sign in with ChatGPT omits max_output_tokens. Reserve the documented model maximum.
+      if (!this.providerAllows(model.provider, model.id)) throw modelUnavailable('Provider authorization or model is unavailable')
       // DeepSeek counts reasoning and the answer or tool arguments against the same limit.
-      const requestedOutput = chatGpt ? model.maxTokens : Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens)
+      const requestedOutput = Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens)
       // Keep valid reasoning/tool pairs. An exhausted thinking-only turn has no result to replay.
       const textContext = deepSeekThinking
         ? { ...context, messages: context.messages.filter(message => message.role !== 'assistant' || !isThinkingOnlyTruncation(message)) }
@@ -413,10 +305,7 @@ export class PiExecution implements AgentExecution {
       }
       try {
         const response = await stream(model, requestContext, { ...options, maxTokens,
-          ...(deepSeekThinking && recoveringOutput ? { reasoning: undefined } : {}),
-          ...(chatGpt ? { apiKey: this.chatGptSession?.accessToken, cacheRetention: 'none' as const,
-            onPayload: chatGptResponsesPayload, fetch: chatGptFetch }
-            : { fetch: customFetch ?? grokFetch }) })
+          ...(deepSeekThinking && recoveringOutput ? { reasoning: undefined } : {}) })
         // Inspect only the completion category. Provider errors may contain request data.
         void response.result().then((message) => {
           providerMessages.add(message)
@@ -425,7 +314,7 @@ export class PiExecution implements AgentExecution {
           // Keep pixels through a Pi request retry. A completed request consumes its images.
           if (message.stopReason !== 'error') for (const id of attached) pendingImages.delete(id)
           if (input || output || cacheRead || cacheWrite || !['aborted', 'error'].includes(message.stopReason)) {
-            const estimate = chatGpt || route.provider === grokProviderId || customFetch ? undefined : cost?.total
+            const estimate = cost?.total
             emit({ type: 'model.usage', input, output, cacheRead, cacheWrite,
               ...(estimate !== undefined && Number.isFinite(estimate) && estimate > 0 ? { estimatedCostUsd: estimate } : {}) })
           } else emit({ type: 'model.request_unaccounted' })

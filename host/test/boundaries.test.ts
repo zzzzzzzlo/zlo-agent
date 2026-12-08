@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 
 const dependencies: Record<string, string[]> = {
-  cli: ['contracts/desktop', 'conversation', 'execution', 'fake', 'faux', 'host', 'pi', 'shared/diagnostics', 'shared/loopback-http', 'shared/management', 'shared/jev', 'management', 'model-management', 'telemetry-http', 'jev-transport', 'shared/provider-setup'],
-  host: ['contracts/domain', 'contracts/desktop', 'conversation', 'execution', 'orchestrator', 'policies', 'store', 'task-engine', 'workspace', 'diagnostics', 'shared/diagnostics', 'judgment', 'memory', 'memory-tools', 'model-scheduler', 'verification', 'tool-approval', 'shared/tool-approval', 'artifact-tools', 'browser-tools', 'preview-tools', 'file-tools', 'git-tools', 'process-tools', 'web-tools', 'management', 'reconciliation', 'shared/chatgpt', 'shared/currency', 'shared/management', 'telemetry-projection', 'shared/jev', 'jev-settings', 'shared/provider-setup'],
+  cli: ['contracts/desktop', 'conversation', 'execution', 'fake', 'faux', 'host', 'pi', 'shared/diagnostics', 'shared/loopback-http', 'shared/management', 'shared/jev', 'management', 'model-management', 'telemetry-http', 'jev-transport'],
+  host: ['contracts/domain', 'contracts/desktop', 'conversation', 'execution', 'orchestrator', 'policies', 'store', 'task-engine', 'workspace', 'diagnostics', 'shared/diagnostics', 'judgment', 'memory', 'memory-tools', 'model-scheduler', 'verification', 'tool-approval', 'shared/tool-approval', 'artifact-tools', 'preview-tools', 'file-tools', 'git-tools', 'process-tools', 'web-tools', 'management', 'reconciliation', 'shared/currency', 'shared/management', 'telemetry-projection', 'shared/jev', 'jev-settings'],
   'telemetry-http': ['host', 'contracts/domain', 'shared/loopback-http', 'telemetry-evidence', 'telemetry-projection'],
   'telemetry-evidence': ['shared/observatory', 'task-engine', 'telemetry-projection', 'workspace', 'workspace-process'],
   'telemetry-projection': ['shared/domain', 'shared/observatory', 'shared/tool-approval', 'contracts/domain', 'task-engine', 'workspace-process', 'shared/jev'],
@@ -19,7 +19,6 @@ const dependencies: Record<string, string[]> = {
   'tool-approval': ['shared/tool-approval'],
   'artifact-tools': ['workspace', 'workspace-process'],
   'browser-runtime': [],
-  'browser-tools': ['workspace', 'web-tools', 'browser-runtime', 'execution', 'image-tools', 'local-browser'],
   'local-browser': ['browser-runtime', 'execution', 'workspace'],
   'image-tools': ['execution', 'local-browser', 'workspace'],
   'preview-tools': ['workspace', 'execution', 'image-tools', 'local-browser'],
@@ -39,7 +38,6 @@ const dependencies: Record<string, string[]> = {
   'model-scheduler': ['contracts/domain', 'execution', 'store', 'judgment'],
   management: ['contracts/domain', 'contracts/desktop', 'shared/currency', 'shared/domain', 'shared/management', 'conversation', 'policies', 'task-engine', 'workspace', 'workspace-process'],
   'model-management': ['shared/management'],
-  'chatgpt-responses': [],
   reconciliation: ['task-engine', 'workspace'],
   verification: ['contracts/domain', 'policies', 'task-engine', 'workspace'],
   'task-engine': ['contracts/domain', 'store', 'shared/tool-approval'],
@@ -49,17 +47,14 @@ const dependencies: Record<string, string[]> = {
   'workspace-process': ['contracts/domain'],
   store: ['contracts/domain', 'shared/observatory'],
   execution: ['contracts/domain'],
-  pi: ['execution', 'shared/diagnostics', 'shared/management', 'shared/chatgpt', 'model-management', 'chatgpt-responses', 'coding-resources', 'provider-setup', 'shared/provider-setup'],
-  'provider-setup': ['shared/management', 'shared/provider-setup', 'model-management', 'execution'],
+  pi: ['execution', 'shared/diagnostics', 'shared/management', 'model-management', 'coding-resources'],
   'coding-resources': ['execution'],
   fake: ['execution'],
   faux: ['pi'],
   'contracts/desktop': ['shared/domain', 'shared/tool-approval'],
   'contracts/domain': ['shared/domain'],
-  'shared/management': ['shared/domain', 'contracts/desktop', 'shared/chatgpt', 'shared/currency', 'shared/jev', 'shared/provider-setup', 'shared/tool-approval'],
+  'shared/management': ['shared/domain', 'contracts/desktop', 'shared/currency', 'shared/jev', 'shared/tool-approval'],
   'shared/currency': [],
-  'shared/provider-setup': ['shared/domain'],
-  'shared/chatgpt': ['shared/domain'],
   'shared/observatory': ['shared/domain'],
 }
 

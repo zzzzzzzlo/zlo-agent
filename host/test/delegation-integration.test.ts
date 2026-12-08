@@ -193,65 +193,6 @@ test('an explicitly trusted Worker can launch and poll an approved Shell process
   } finally { await host.close() }
 })
 
-test('a delegated browser has its own session and returns image bytes through the Host', {
-  skip: process.platform !== 'win32', timeout: 45_000,
-}, async t => {
-  const { cwd, directory } = await fixture(t)
-  await writeFile(join(cwd, 'root.html'), '<h1>Parent document</h1>')
-  await writeFile(join(cwd, 'src', 'worker.html'), '<h1>Delegated document</h1>')
-  let parentBrowserId: unknown
-  let networkApprovals = 0
-  const execution = new DelegationFixture(async (config, call) => {
-    if (config.role === 'root') {
-      assert.equal((await call('browser_open', { url: 'https://example.com/' })).ok, false)
-      const parent = await call('browser_open', { path: 'root.html' })
-      assert.equal(parent.ok, true)
-      parentBrowserId = parent.browserId
-      const handoff = await call('delegate_task', { goal: 'Inspect the delegated document and capture evidence', access: 'write', scopePath: 'src',
-        tools: ['browser_open', 'browser_snapshot', 'browser_screenshot', 'view_image'] })
-      assert.equal(handoff.ok, true, handoff.error)
-      assert.match(JSON.stringify(await call('browser_snapshot', { browserId: parentBrowserId })), /Parent document/)
-      return 'Independent browser inspections completed'
-    }
-    assert.equal((await call('browser_open', { path: 'root.html' })).ok, false)
-    const own = await call('browser_open', { path: 'src/worker.html', width: 640, height: 360 })
-    assert.equal(own.ok, true)
-    assert.notEqual(own.browserId, parentBrowserId)
-    const foreign = await call('browser_snapshot', { browserId: parentBrowserId })
-    assert.equal(foreign.ok, false)
-    assert.match(foreign.error ?? '', /unavailable for this Agent run/)
-    assert.match(JSON.stringify(await call('browser_snapshot', { browserId: own.browserId })), /Delegated document/)
-    const screenshot = await call('browser_screenshot', { browserId: own.browserId, path: 'src/capture.png' })
-    assert.equal(screenshot.ok, true, screenshot.error)
-    assert.ok(screenshot[toolImages]?.[0].bytes.length)
-    const inspected = await call('view_image', { path: 'src/capture.png' })
-    assert.equal(inspected.ok, true, inspected.error)
-    assert.ok(inspected[toolImages]?.[0].bytes.length)
-    return 'Captured the delegated document and read the PNG'
-  })
-  const host = new LocalAgentHost({ directory, execution, approveTool: async request => {
-    assert.equal(request.kind, 'network')
-    networkApprovals++
-    return { approved: false }
-  } })
-  try {
-    const { taskId } = await host.createTask({ requestId: 'delegated-browser', goal: 'Inspect independent workspace pages', cwd,
-      workspaceAccess: 'trusted' })
-    await host.idle()
-    assert.deepEqual(execution.errors, [])
-    assert.equal(networkApprovals, 1)
-    const task = host.getTask(taskId)
-    assert.equal(task.nodes?.[0].status, 'succeeded')
-    assert.equal(task.nodes?.[0].verification?.verdict, 'unverified')
-    const png = await readFile(join(cwd, 'src', 'capture.png'))
-    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
-    const screenshot = host.getHistory(taskId).operations.find(({ tool }) => tool === 'browser_screenshot')
-    assert.equal(screenshot?.effect, 'write')
-    assert.equal(screenshot?.target, 'src/capture.png')
-    assert.equal(screenshot?.status, 'succeeded')
-  } finally { await host.close() }
-})
-
 test('P1-5: rejects out-of-scope nested Team plans, separates deterministic check from turn.completion, reports multiple deferred shells, and recalls custom-provider memory', {
   timeout: 30_000,
 }, async t => {

@@ -1,8 +1,6 @@
 import type { EndReason, MemoryKind, ModelCatalogEntry, ModelRoute, TaskStatus, VerificationResult, VerificationVerdict, WorkspaceAccess } from './domain.ts'
 import type { ConversationSummary, UsageTotals } from './desktop.ts'
-import type { ChatGptSession } from './chatgpt.ts'
 import type { JevSettings, JevStatus, JudgeCredentials } from './jev.ts'
-import type { CustomProviderCredential, GrokCredential } from './provider-setup.ts'
 import type { ToolApprovalMode } from './tool-approval.ts'
 
 export type ProviderId = 'deepseek' | 'openai' | 'anthropic' | 'google'
@@ -247,16 +245,10 @@ export type ManagementCommand =
   | ManagementRequest<'resolveTaskReconciliation', { conversationId: string; taskId: string }>
   | ManagementRequest<'testProviderAccount', { provider: ProviderId; model?: string }>
 
-/** Private transport between Electron Main and its own Host child. Never exposed in Preload. */
+/** Private transport between host client and LocalAgentHost. */
 export type PrivateCredentialCommand =
-  | ManagementRequest<'initializeProviderKeys', { credentials: Partial<Record<ProviderId, string | null>>; chatGpt?: ChatGptSession | null;
-    jevKey?: string | null; judgeKeys?: JudgeCredentials; customProviders?: CustomProviderCredential[]; grok?: GrokCredential }>
+  | ManagementRequest<'initializeProviderKeys', { credentials: Partial<Record<ProviderId, string | null>>;
+    jevKey?: string | null; judgeKeys?: JudgeCredentials }>
   | ManagementRequest<'applyJevKey', { endpoint: string; key: string | null }>
   | ManagementRequest<'validateProviderKey', { provider: ProviderId; key: string }>
   | ManagementRequest<'applyProviderKey', { provider: ProviderId; key?: string | null }>
-  | ManagementRequest<'applyChatGptSession', { session: ChatGptSession | null; quiesce: boolean }>
-  | ManagementRequest<'applyCustomProvider', { id: string; config: CustomProviderCredential | null }>
-  | ManagementRequest<'testCustomProvider', { id: string }>
-  | ManagementRequest<'applyGrokSession', { session: GrokCredential | null; quiesce: boolean }>
-  | ManagementRequest<'startGrokLogin' | 'pollGrokLogin' | 'cancelGrokLogin'>
-  | ManagementRequest<'refreshGrokLogin', { credential: GrokCredential }>

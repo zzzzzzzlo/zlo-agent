@@ -299,7 +299,6 @@ test('P0-3: isolates post-task memory capture failure, keeps succeeded tasks que
   }) as typeof process.stderr.write
   t.after(() => { process.stderr.write = originalStderrWrite })
 
-  let grokCancelled = 0
   let host = new LocalAgentHost({
     ...setup,
     execution: new FakeExecution(),
@@ -308,13 +307,6 @@ test('P0-3: isolates post-task memory capture failure, keeps succeeded tasks que
       testProviderAccount: async () => ({ id: 'openai', name: 'OpenAI', credential: 'missing', connection: 'untested', models: [] }),
       validateProviderKey: async () => ({ id: 'openai', name: 'OpenAI', credential: 'stored', connection: 'connected', models: [] }),
       setProviderKey: async () => {},
-      setChatGptSession: async () => [],
-      grokLogin: {
-        start: () => {},
-        poll: () => ({ state: 'pending' }),
-        cancel: () => { grokCancelled++ },
-        refresh: async (cred) => cred,
-      },
     },
   })
 
@@ -335,7 +327,7 @@ test('P0-3: isolates post-task memory capture failure, keeps succeeded tasks que
     await host.idle()
     assert.equal(host.getTask(second.taskId).status, 'succeeded')
 
-    // 3. Real StorePersistenceError triggers #failStorage, blocks mutations, keeps succeeded records queryable, and still allows cancelGrokLogin + clean close
+    // 3. Real StorePersistenceError triggers #failStorage, blocks mutations, keeps succeeded records queryable, and still allows clean close
     captureFault = 'storage'
     const third = await host.createTask({ requestId: 'p03-3', goal: 'demo', cwd: setup.cwd, check })
     thirdTaskId = third.taskId
@@ -344,8 +336,6 @@ test('P0-3: isolates post-task memory capture failure, keeps succeeded tasks que
     assert.equal(host.getTask(firstTaskId).status, 'succeeded')
     assert.equal(host.getTask(thirdTaskId).status, 'succeeded')
     await assert.rejects(host.createTask({ requestId: 'p03-blocked', goal: 'demo', cwd: setup.cwd }), /Host persistence failed/)
-    assert.equal(await host.managementCommand({ schemaVersion: 1, type: 'cancelGrokLogin' }), true)
-    assert.equal(grokCancelled, 1)
   } finally {
     captureFault = 'none'
     await assert.rejects(host.close(), /Host persistence failed/)

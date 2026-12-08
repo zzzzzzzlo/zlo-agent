@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import type { AgentExecution } from './execution.ts'
 import { createArtifactTools } from './artifact-tools.ts'
-import { createBrowserTools } from './browser-tools.ts'
 import { createPreviewTools } from './preview-tools.ts'
 import { createFileTools } from './file-tools.ts'
 import { createGitTools, ManagedGitWorktrees } from './git-tools.ts'
@@ -12,13 +11,10 @@ import { createProcessTools } from './process-tools.ts'
 import { BraveSearch, createWebTools, HackerNewsSearch, publicWeb } from './web-tools.ts'
 import { isToolApprovalMode } from '../../shared/contracts/tool-approval.ts'
 import type { ToolApprovalCommand, ToolApprovalMode } from '../../shared/contracts/tool-approval.ts'
-import type { ChatGptSession } from '../../shared/contracts/chatgpt.ts'
-import type { CustomProviderCredential, CustomProviderTest, GrokCredential, GrokLoginProgress } from '../../shared/contracts/provider-setup.ts'
-import { customRoute, grokProviderId, isCustomRoute, parseCustomCredential, validCustomId } from '../../shared/contracts/provider-setup.ts'
 import { judgeEndpoint, judgeKeyMatches, parseJevSettings } from '../../shared/contracts/jev.ts'
 import type { JudgeCredentials } from '../../shared/contracts/jev.ts'
 import { resolveUsdToCnyRate, usdToCny } from '../../shared/contracts/currency.ts'
-import type { AgentPreferences, ManagedMemory, ManagedModel, ManagedOperation, ManagedProvider, ManagementCommand, ManagementSnapshot, PrivateCredentialCommand, ProviderId } from '../../shared/contracts/management.ts'
+import type { AgentPreferences, ManagedMemory, ManagedOperation, ManagedProvider, ManagementCommand, ManagementSnapshot, PrivateCredentialCommand, ProviderId } from '../../shared/contracts/management.ts'
 import type { AgentEvent, EventDraft, ModelRoute, TaskStatus, VerificationCheck, WorkspaceAccess } from './contracts/domain.ts'
 import type {
   ActionResult, ArchiveConversationInput, ConversationAction, ConversationEvent, ConversationHistory,
@@ -56,16 +52,6 @@ interface ProviderRuntime {
   testProviderAccount(provider: ProviderId, model?: string): Promise<ManagedProvider>
   validateProviderKey(provider: ProviderId, key: string): Promise<ManagedProvider>
   setProviderKey(provider: ProviderId, key: string | null | undefined): Promise<void>
-  setChatGptSession(session: ChatGptSession | null): Promise<ManagedModel[]>
-  applyCustomProvider?(id: string, config: CustomProviderCredential | null): Promise<void>
-  testCustomProvider?(id: string): Promise<CustomProviderTest>
-  setGrokSession?(session: GrokCredential | null): Promise<ManagedModel[]>
-  grokLogin?: {
-    start(): void
-    poll(): GrokLoginProgress
-    cancel(): void
-    refresh(credential: GrokCredential): Promise<GrokCredential>
-  }
 }
 
 export type HostCommand =
@@ -167,7 +153,6 @@ export class LocalAgentHost {
         return createWebTools(workspace, { provider: this.#agentPreferences.searchProvider === 'brave' && key
           ? new BraveSearch(key) : new HackerNewsSearch(publicWeb) })
       } },
-      { id: 'browser', tools: workspace => createBrowserTools(workspace) },
       { id: 'preview', tools: workspace => createPreviewTools(workspace) },
       { id: 'memory', tools: workspace => createMemoryTools(workspace, () => this.#memoryToolRuntime()) },
     ])).resolve(options.profileId ?? 'coding')
@@ -454,7 +439,7 @@ export class LocalAgentHost {
     if (!route && this.#providerRuntime) {
       const available = await this.#scheduler.discoverModels()
       // Subscription routes require an explicit conversation or default model selection.
-      route = available.find(({ route }) => isCustomRoute(route.provider) ||
+      route = available.find(({ route }) =>
         management.providers.some(provider => provider === route.provider))?.route
       if (!route) throw new ConversationError('MODEL_UNAVAILABLE', 'Configure a model provider or select an authorized model')
     }
@@ -976,11 +961,6 @@ export class LocalAgentHost {
   }
 
   async managementCommand(command: ManagementCommand | PrivateCredentialCommand): Promise<unknown> {
-    if (command.type === 'cancelGrokLogin') {
-      if (this.#closed) return true
-      this.#providerRuntime?.grokLogin?.cancel()
-      return true
-    }
     if (command.type === 'getJevStatus' || command.type === 'managementSnapshot' || command.type === 'conversationObservatory') {
       this.#assertOpen()
     } else {
@@ -1044,36 +1024,6 @@ export class LocalAgentHost {
         await this.applyProviderChange(value => value === provider, () => runtime.setProviderKey(provider, command.key))
         return (await runtime.listProviderAccounts()).find(account => account.id === provider)
       }
-      case 'applyChatGptSession': {
-        if (typeof command.quiesce !== 'boolean') throw new ConversationError('INVALID_INPUT', 'Invalid account update')
-        const change = () => this.#requireProviderRuntime().setChatGptSession(command.session)
-        return command.quiesce ? this.applyProviderChange(provider => provider.startsWith('chatgpt-'), change) : change()
-      }
-      case 'applyCustomProvider': {
-        const runtime = this.#requireProviderRuntime()
-        if (!validCustomId(command.id) || !runtime.applyCustomProvider) throw new ConversationError('INVALID_INPUT', 'Invalid provider update')
-        const config = command.config === null ? null : parseCustomCredential(command.config)
-        if (config === undefined || (config && config.id !== command.id)) throw new ConversationError('INVALID_INPUT', 'Invalid provider configuration')
-        await this.applyProviderChange(provider => provider === customRoute(command.id),
-          () => runtime.applyCustomProvider!(command.id, config))
-        return true
-      }
-      case 'testCustomProvider': {
-        const runtime = this.#requireProviderRuntime()
-        if (!validCustomId(command.id) || !runtime.testCustomProvider) throw new ConversationError('INVALID_INPUT', 'Invalid provider')
-        return runtime.testCustomProvider(command.id)
-      }
-      case 'applyGrokSession': {
-        const runtime = this.#requireProviderRuntime()
-        if (typeof command.quiesce !== 'boolean' || !runtime.setGrokSession) throw new ConversationError('INVALID_INPUT', 'Invalid account update')
-        const change = () => runtime.setGrokSession!(command.session)
-        return command.quiesce ? this.applyProviderChange(provider => provider === grokProviderId, change) : change()
-      }
-      case 'startGrokLogin':
-        this.#requireProviderRuntime().grokLogin?.start()
-        return true
-      case 'pollGrokLogin': return this.#requireProviderRuntime().grokLogin?.poll()
-      case 'refreshGrokLogin': return this.#requireProviderRuntime().grokLogin?.refresh(command.credential)
       case 'initializeProviderKeys':
         throw new ConversationError('INVALID_INPUT', 'Credentials are initialized before the desktop Host starts')
     }
