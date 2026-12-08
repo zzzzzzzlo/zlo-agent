@@ -1,0 +1,45 @@
+{
+  "name": "zlo-agent-desktop",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "description": "Zlo Agent minimal desktop shell",
+  "main": "main.mjs",
+  "scripts": {
+    "stage": "node stage.mjs",
+    "start": "electron .",
+    "pack:win": "npm --prefix ../web run build && node stage.mjs && electron-builder --win dir --publish never"
+  },
+  "devDependencies": {
+    "electron": "43.4.1",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.zlo.agent.desktop",
+    "productName": "Zlo Agent",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.mjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "stage/runtime",
+        "to": "runtime"
+      }
+    ],
+    "win": {
+      "icon": "resources/icon.png",
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  }
+}
