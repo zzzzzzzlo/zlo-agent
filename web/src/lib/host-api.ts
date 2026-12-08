@@ -130,9 +130,65 @@ export async function sendInstruction(token: string, taskId: string, text: strin
   await apiRequest(`/control/tasks/${encodeURIComponent(taskId)}/instruction`, token, { text })
 }
 
-export async function getJevStatus(token: string): Promise<Record<string, unknown>> {
-  const data = await apiRequest<{ jev?: Record<string, unknown> }>('/control/jev', token)
-  return data.jev ?? {}
+export type ProviderId = 'deepseek' | 'openai' | 'anthropic' | 'google'
+export type JudgmentMode = 'off' | 'shadow' | 'active'
+
+export interface ManagedProvider {
+  id: string
+  name: string
+  credential: 'stored' | 'environment' | 'missing'
+  connection: 'untested' | 'connected' | 'unauthorized' | 'unavailable'
+  models: { route: { provider: string; model: string }; name: string }[]
+}
+
+export interface JevSettings {
+  enabled: boolean
+  provider: 'typesafe' | 'opencode' | 'custom'
+  endpoint: string
+  model: string
+  modes: Record<string, JudgmentMode>
+}
+
+export interface JevStatus {
+  settings: JevSettings
+  credential: 'stored' | 'missing'
+  connection: { state: 'untested' | 'connected' | 'degraded'; at?: string; reason?: string; model?: string }
+  decisions: Record<string, { at: string; mode: JudgmentMode; reason?: string; model?: string }>
+}
+
+export async function getProviders(token: string): Promise<ManagedProvider[]> {
+  const data = await apiRequest<{ providers?: ManagedProvider[] }>('/control/providers', token)
+  return data.providers ?? []
+}
+
+export async function applyProviderKey(token: string, provider: ProviderId, key: string | null): Promise<ManagedProvider | undefined> {
+  const data = await apiRequest<{ provider?: ManagedProvider }>('/control/providers/key', token, { provider, key })
+  return data.provider
+}
+
+export async function testProvider(token: string, provider: ProviderId, model?: string): Promise<ManagedProvider | undefined> {
+  const data = await apiRequest<{ provider?: ManagedProvider }>('/control/providers/test', token, { provider, model })
+  return data.provider
+}
+
+export async function getJevStatus(token: string): Promise<JevStatus> {
+  const data = await apiRequest<{ jev: JevStatus }>('/control/jev', token)
+  return data.jev
+}
+
+export async function saveJevSettings(token: string, settings: JevSettings): Promise<JevStatus> {
+  const data = await apiRequest<{ jev: JevStatus }>('/control/jev', token, { settings })
+  return data.jev
+}
+
+export async function applyJevKey(token: string, endpoint: string, key: string | null): Promise<JevStatus> {
+  const data = await apiRequest<{ jev: JevStatus }>('/control/jev/key', token, { endpoint, key })
+  return data.jev
+}
+
+export async function testJevConnection(token: string): Promise<JevStatus> {
+  const data = await apiRequest<{ jev: JevStatus }>('/control/jev/test', token, {})
+  return data.jev
 }
 
 export function subscribeTaskStream(

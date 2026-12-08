@@ -74,6 +74,41 @@ export function startTelemetryHttp(host: TelemetrySource, { port, token, enableC
         }
         return
       }
+      if (url.pathname === '/v1/control/providers' && req.method === 'GET' && host.managementCommand) {
+        const snap = await host.managementCommand({ schemaVersion: 1, type: 'managementSnapshot' }) as { providers?: unknown[] }
+        json(res, { schemaVersion: 1, providers: snap.providers ?? [] })
+        return
+      }
+      if (url.pathname === '/v1/control/providers/key' && req.method === 'POST' && host.managementCommand) {
+        const body = await bodyRecord(req)
+        try {
+          const provider = await host.managementCommand({
+            schemaVersion: 1,
+            type: 'applyProviderKey',
+            provider: body.provider as never,
+            key: body.key === null ? null : typeof body.key === 'string' ? body.key : undefined,
+          })
+          json(res, { schemaVersion: 1, provider })
+        } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : 'Failed to update provider key')
+        }
+        return
+      }
+      if (url.pathname === '/v1/control/providers/test' && req.method === 'POST' && host.managementCommand) {
+        const body = await bodyRecord(req)
+        try {
+          const provider = await host.managementCommand({
+            schemaVersion: 1,
+            type: 'testProviderAccount',
+            provider: body.provider as never,
+            model: typeof body.model === 'string' ? body.model : undefined,
+          })
+          json(res, { schemaVersion: 1, provider })
+        } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : 'Provider test failed')
+        }
+        return
+      }
       if (url.pathname === '/v1/control/jev' && host.managementCommand) {
         if (req.method === 'GET') {
           json(res, { schemaVersion: 1, jev: await host.managementCommand({ schemaVersion: 1, type: 'getJevStatus' }) })
@@ -81,10 +116,38 @@ export function startTelemetryHttp(host: TelemetrySource, { port, token, enableC
         }
         if (req.method === 'POST') {
           const body = await bodyRecord(req)
-          const jev = await host.managementCommand({ schemaVersion: 1, type: 'saveJevSettings', settings: body.settings as never })
-          json(res, { schemaVersion: 1, jev })
+          try {
+            const jev = await host.managementCommand({ schemaVersion: 1, type: 'saveJevSettings', settings: body.settings as never })
+            json(res, { schemaVersion: 1, jev })
+          } catch (error) {
+            throw new HttpError(400, error instanceof Error ? error.message : 'Invalid JEV settings')
+          }
           return
         }
+      }
+      if (url.pathname === '/v1/control/jev/key' && req.method === 'POST' && host.managementCommand) {
+        const body = await bodyRecord(req)
+        try {
+          const jev = await host.managementCommand({
+            schemaVersion: 1,
+            type: 'applyJevKey',
+            endpoint: String(body.endpoint ?? ''),
+            key: body.key === null ? null : String(body.key ?? ''),
+          })
+          json(res, { schemaVersion: 1, jev })
+        } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : 'Invalid JEV key')
+        }
+        return
+      }
+      if (url.pathname === '/v1/control/jev/test' && req.method === 'POST' && host.managementCommand) {
+        try {
+          const jev = await host.managementCommand({ schemaVersion: 1, type: 'testJevConnection' })
+          json(res, { schemaVersion: 1, jev })
+        } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : 'JEV test failed')
+        }
+        return
       }
       const match = controlTaskPath.exec(url.pathname)
       if (!match || !isTaskId(match[1])) throw new HttpError(404, 'Unknown control route')

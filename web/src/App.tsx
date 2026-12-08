@@ -9,6 +9,7 @@ import { InspectorDrawer } from '@/components/InspectorDrawer'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import {
   createTask,
+  getProviders,
   getSavedCwd,
   getSavedToken,
   getTaskEvents,
@@ -20,6 +21,7 @@ import {
   sendInstruction,
   stopTask,
   subscribeTaskStream,
+  type ManagedProvider,
   type TaskEvent,
   type TaskSnapshot,
   type WorkspaceAccess,
@@ -48,6 +50,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   const [tasks, setTasks] = useState<SidebarTaskItem[]>([])
+  const [providers, setProviders] = useState<ManagedProvider[]>([])
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
   const [snapshot, setSnapshot] = useState<TaskSnapshot | null>(null)
   const [events, setEvents] = useState<TaskEvent[]>([])
@@ -82,7 +85,8 @@ export function App() {
 
   useEffect(() => {
     void refreshTaskList()
-  }, [refreshTaskList])
+    void getProviders(token).then(setProviders).catch(() => {})
+  }, [refreshTaskList, token])
 
   const openTask = useCallback(async (taskId: string) => {
     unsubRef.current?.()
@@ -238,8 +242,10 @@ export function App() {
           hasActiveTask={!!activeTaskId}
           access={access}
           modelPreset={modelPreset}
+          providers={providers}
           onAccessChange={setAccess}
           onModelPresetChange={setModelPreset}
+          onNewTask={handleNewTask}
           onSubmit={handleSubmit}
           onStop={handleStop}
           onResume={handleResume}
@@ -258,12 +264,13 @@ export function App() {
         onOpenChange={setSettingsOpen}
         token={token}
         cwd={cwd}
-        onSave={next => {
+        onSaveConnection={next => {
           setToken(next.token)
           setCwd(next.cwd)
           saveToken(next.token)
           saveCwd(next.cwd)
         }}
+        onProvidersUpdated={setProviders}
       />
     </div>
   )
