@@ -75,16 +75,8 @@ export function PromptComposer({
 
   return (
     <div className="px-4 pb-5 pt-2">
-      {/* 双层同心连续曲率外框（参照 Antigravity 悬浮输入框） */}
-      <div
-        className="mx-auto w-full max-w-[760px] rounded-[26px] border border-black/[0.04] bg-zinc-200/45 p-[4px]"
-        style={{ cornerShape: 'squircle' } as React.CSSProperties}
-      >
-        <div
-          className="rounded-[22px] border border-black/[0.07] bg-white px-4 pb-2.5 pt-3.5 shadow-[0_2px_12px_rgba(0,0,0,0.03)] transition-[border-color,box-shadow] duration-150 focus-within:border-black/[0.12] focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.05)]"
-          style={{ cornerShape: 'squircle' } as React.CSSProperties}
-        >
-          <Textarea
+      <div className="mx-auto w-full max-w-[760px] rounded-[28px] border border-black/[0.08] bg-white px-4 pb-2.5 pt-3.5 shadow-[0_2px_14px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-150 focus-within:border-black/[0.14] focus-within:shadow-[0_4px_22px_rgba(0,0,0,0.06)]">
+        <Textarea
             rows={2}
             value={text}
             onChange={e => setText(e.target.value)}
@@ -175,7 +167,6 @@ export function PromptComposer({
               )}
             </div>
           </div>
-        </div>
       </div>
     </div>
   )

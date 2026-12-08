@@ -1,4 +1,4 @@
-import { Folder, Plus, Settings, PanelLeftClose } from 'lucide-react'
+import { Plus, Settings, PanelLeftClose } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -11,7 +11,6 @@ export interface SidebarTaskItem {
 interface SidebarProps {
   tasks: SidebarTaskItem[]
   activeTaskId: string | null
-  cwd: string
   onSelect: (id: string) => void
   onNewTask: () => void
   onOpenSettings: () => void
@@ -29,14 +28,11 @@ function statusDot(status: string): string {
 export function Sidebar({
   tasks,
   activeTaskId,
-  cwd,
   onSelect,
   onNewTask,
   onOpenSettings,
   onCollapse,
 }: SidebarProps) {
-  const folderName = cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd
-
   return (
     <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-black/[0.06] bg-[#f4f4f6] px-3 py-3 select-none">
       <div className="mb-3 flex items-center justify-between px-1">
@@ -79,16 +75,7 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="mt-2 flex items-center justify-between gap-1 border-t border-black/[0.06] pt-2.5">
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="squircle-control flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-xs text-zinc-600 transition-colors hover:bg-zinc-200/55 hover:text-zinc-900 cursor-pointer"
-          title={cwd}
-        >
-          <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <span className="truncate">{folderName}</span>
-        </button>
+      <div className="mt-2 flex items-center justify-start border-t border-black/[0.06] pt-2.5">
         <Button variant="ghost" size="icon" onClick={onOpenSettings} aria-label="设置">
           <Settings className="h-4 w-4 text-zinc-500" />
         </Button>

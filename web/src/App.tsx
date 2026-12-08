@@ -191,7 +191,6 @@ export function App() {
         <Sidebar
           tasks={tasks}
           activeTaskId={activeTaskId}
-          cwd={cwd}
           onSelect={id => void openTask(id)}
           onNewTask={handleNewTask}
           onOpenSettings={() => setSettingsOpen(true)}

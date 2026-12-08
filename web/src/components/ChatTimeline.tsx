@@ -86,9 +86,6 @@ export function ChatTimeline({ goal, status, streamText, events, instructions, e
   if (!goal) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-        <div className="squircle-outer mb-4 flex h-12 w-12 items-center justify-center border border-black/[0.06] bg-white shadow-soft">
-          <span className="h-3.5 w-3.5 rounded-full bg-zinc-300" />
-        </div>
         <h1 className="text-xl font-semibold tracking-tight text-zinc-900">开始一个编码任务</h1>
       </div>
     )
