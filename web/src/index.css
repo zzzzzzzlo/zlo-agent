@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+:root {
+  --radius-outer: 22px;
+  --radius-inner: 14px;
+  --radius-control: 11px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.03), 0 8px 24px -4px rgba(0, 0, 0, 0.04);
+  --shadow-dialog: 0 4px 12px rgba(0, 0, 0, 0.04), 0 20px 48px -12px rgba(0, 0, 0, 0.08);
+}
+
+@layer base {
+  * {
+    border-color: rgba(0, 0, 0, 0.06);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background-color: #f8f8f9;
+    color: #18181b;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.squircle-outer {
+  border-radius: var(--radius-outer);
+  corner-shape: squircle;
+}
+
+.squircle-inner {
+  border-radius: var(--radius-inner);
+  corner-shape: squircle;
+}
+
+.squircle-control {
+  border-radius: var(--radius-control);
+  corner-shape: squircle;
+}
+
+.shadow-soft {
+  box-shadow: var(--shadow-soft);
+}
+
+.shadow-dialog {
+  box-shadow: var(--shadow-dialog);
+}
+
+.prose-agent {
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: #27272a;
+}
+
+.prose-agent p {
+  margin: 0.5em 0;
+}
+
+.prose-agent p:first-child {
+  margin-top: 0;
+}
+
+.prose-agent p:last-child {
+  margin-bottom: 0;
+}
+
+.prose-agent pre {
+  margin: 0.75em 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-inner);
+  corner-shape: squircle;
+  background: #f4f4f5;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.prose-agent code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.prose-agent :not(pre) > code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.045);
+  color: #3f3f46;
+}
+
+.prose-agent ul,
+.prose-agent ol {
+  margin: 0.5em 0;
+  padding-left: 1.35em;
+}
+
+.prose-agent li {
+  margin: 0.25em 0;
+}
+
+.prose-agent h1,
+.prose-agent h2,
+.prose-agent h3 {
+  font-weight: 600;
+  color: #18181b;
+  margin: 0.9em 0 0.4em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
