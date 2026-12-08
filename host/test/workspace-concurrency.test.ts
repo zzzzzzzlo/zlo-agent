@@ -445,3 +445,20 @@ test('user stop, worker timeout/failure, and shell_exec background deferral/unkn
     await host.close()
   }
 })
+
+test('same-owner read-to-write lease upgrade fails fast instead of deadlocking', async (t) => {
+  const { cwd } = await fixture(t)
+  const workspace = new CodingWorkspace(cwd)
+  const readLease = await workspace.acquireLease('read', { ownerId: 'owner-upgrade' })
+  try {
+    await assert.rejects(
+      workspace.acquireLease('write', { ownerId: 'owner-upgrade' }),
+      /upgrade deadlock prevented/u,
+    )
+  } finally {
+    readLease.release()
+  }
+  // After releasing the read lease, write lease succeeds immediately.
+  const writeLease = await workspace.acquireLease('write', { ownerId: 'owner-upgrade' })
+  writeLease.release()
+})

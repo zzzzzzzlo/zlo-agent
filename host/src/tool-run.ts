@@ -407,7 +407,7 @@ export class ToolRun {
     try {
       const result = await Promise.race([
         Promise.allSettled(work),
-        delay(7_000, undefined, { signal: timer.signal, ref: false }),
+        delay(9_000, undefined, { signal: timer.signal, ref: false }),
       ])
       if (!result || result.some(item => item.status === 'rejected')) throw new Error('Tool resources did not settle')
     } finally {

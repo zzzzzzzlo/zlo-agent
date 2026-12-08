@@ -8,7 +8,7 @@ import { createPreviewTools } from './preview-tools.ts'
 import { createFileTools } from './file-tools.ts'
 import { createGitTools, ManagedGitWorktrees } from './git-tools.ts'
 import { createProcessTools } from './process-tools.ts'
-import { BraveSearch, createWebTools, HackerNewsSearch, publicWeb } from './web-tools.ts'
+import { BraveSearch, createWebTools, DeepSeekFetch, DeepSeekSearch, HackerNewsSearch, publicWeb } from './web-tools.ts'
 import { isToolApprovalMode } from '../../shared/contracts/tool-approval.ts'
 import type { ToolApprovalCommand, ToolApprovalMode } from '../../shared/contracts/tool-approval.ts'
 import { judgeEndpoint, judgeKeyMatches, parseJevSettings } from '../../shared/contracts/jev.ts'
@@ -149,9 +149,14 @@ export class LocalAgentHost {
       { id: 'git', tools: workspace => createGitTools(workspace, worktrees) },
       { id: 'shell', tools: createProcessTools },
       { id: 'web', tools: workspace => {
-        const key = process.env.ZLO_AGENT_BRAVE_SEARCH_API_KEY
-        return createWebTools(workspace, { provider: this.#agentPreferences.searchProvider === 'brave' && key
-          ? new BraveSearch(key) : new HackerNewsSearch(publicWeb) })
+        const braveKey = process.env.ZLO_AGENT_BRAVE_SEARCH_API_KEY
+        const deepSeekKey = process.env.DEEPSEEK_API_KEY
+        const provider = this.#agentPreferences.searchProvider === 'brave' && braveKey
+          ? new BraveSearch(braveKey)
+          : deepSeekKey ? new DeepSeekSearch(deepSeekKey)
+            : new HackerNewsSearch(publicWeb)
+        const fetcher = deepSeekKey ? new DeepSeekFetch(deepSeekKey) : undefined
+        return createWebTools(workspace, { provider, fetcher })
       } },
       { id: 'preview', tools: workspace => createPreviewTools(workspace) },
       { id: 'memory', tools: workspace => createMemoryTools(workspace, () => this.#memoryToolRuntime()) },
@@ -551,6 +556,10 @@ export class LocalAgentHost {
       if (this.#closed || this.#store.isClosed) return
       try {
         if (isStopping(this.#engine.get(taskId).status)) this.#engine.end(taskId, 'stop_timeout')
+        if (this.#active === active) {
+          this.#active = undefined
+          this.#dispatch()
+        }
       } catch (error) {
         if (error instanceof StorePersistenceError) this.#failStorage()
         else writeHostDiagnostic('host.runtime_failed', taskId)
@@ -1128,7 +1137,7 @@ export class LocalAgentHost {
         }
       }).finally(() => {
         clearTimeout(active.stopTimer)
-        this.#active = undefined
+        if (this.#active === active) this.#active = undefined
         this.#dispatch()
       })
     } catch (error) {

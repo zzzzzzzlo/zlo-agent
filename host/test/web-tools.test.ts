@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BraveSearch, HackerNewsSearch, PublicWebClient, cleanWebText, createWebTools, extractWebText, isPublicWebAddress, publicWebUrl } from '../src/web-tools.ts'
+import { BraveSearch, DeepSeekFetch, DeepSeekSearch, HackerNewsSearch, PublicWebClient, cleanWebText, createWebTools, extractWebText, isPublicWebAddress, publicWebUrl } from '../src/web-tools.ts'
 import type { WebClient, WebResponse } from '../src/web-tools.ts'
 import type { CodingWorkspace } from '../src/workspace.ts'
 
@@ -213,4 +213,58 @@ test('web_fetch handles Markdown, JSON and XML safely and web_search clarifies k
   } finally {
     if (previousKey !== undefined) process.env.ZLO_AGENT_BRAVE_SEARCH_API_KEY = previousKey
   }
+})
+
+test('DeepSeekSearch and DeepSeekFetch call official DeepSeek tool endpoints with isolated per-instance quota', async () => {
+  const calls: { url: string; auth: string | null; body: Record<string, unknown> }[] = []
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input)
+    const headers = new Headers(init?.headers)
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+    calls.push({ url, auth: headers.get('authorization'), body })
+    if (url.endsWith('/v1/tools/search')) {
+      return new Response(JSON.stringify({
+        results: [{ title: 'DeepSeek Docs', url: 'https://api-docs.deepseek.com/guides/search', snippet: 'Official search guide' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response(JSON.stringify({
+      title: 'DeepSeek Search Guide',
+      markdown: '# Search Guide\n\nUse POST /v1/tools/search',
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  const [searchTool, fetchTool] = createWebTools({} as CodingWorkspace, {
+    provider: new DeepSeekSearch('sk-deepseek-fixture-key', mockFetch),
+    fetcher: new DeepSeekFetch('sk-deepseek-fixture-key', mockFetch),
+    rateLimit: { maxPerMinute: 2, maxConcurrent: 2 },
+  })
+  const searchResult = await searchTool.execute('ds-1', { query: 'DeepSeek search API', limit: 3 }) as {
+    ok: boolean; untrusted: boolean; results: { title: string; url: string; source: string }[]
+  }
+  assert.equal(searchResult.ok, true)
+  assert.equal(searchResult.untrusted, true)
+  assert.equal(searchResult.results.length, 1)
+  assert.equal(searchResult.results[0].source, 'DeepSeek Search')
+  assert.equal(calls[0].url, 'https://api.deepseek.com/v1/tools/search')
+  assert.equal(calls[0].auth, 'Bearer sk-deepseek-fixture-key')
+  assert.deepEqual(calls[0].body, { query: 'DeepSeek search API', count: 3, need_content: false })
+
+  const fetchResult = await fetchTool.execute('ds-2', { url: 'https://api-docs.deepseek.com/guides/search' }) as {
+    ok: boolean; untrusted: boolean; title: string; text: string
+  }
+  assert.equal(fetchResult.ok, true)
+  assert.equal(fetchResult.untrusted, true)
+  assert.equal(fetchResult.title, 'DeepSeek Search Guide')
+  assert.match(fetchResult.text, /POST \/v1\/tools\/search/u)
+  assert.equal(calls[1].url, 'https://api.deepseek.com/v1/tools/fetch')
+
+  // Exhausting this instance's quota (2/min) must not block a separate tool instance.
+  const throttled = await searchTool.execute('ds-3', { query: 'rate limited' }) as { ok: boolean; error: string }
+  assert.equal(throttled.ok, false)
+  assert.match(throttled.error, /rate or concurrency limit/u)
+
+  const [independentSearch] = createWebTools({} as CodingWorkspace, {
+    provider: new DeepSeekSearch('sk-deepseek-fixture-key', mockFetch),
+  })
+  const independentResult = await independentSearch.execute('ds-4', { query: 'independent instance' }) as { ok: boolean }
+  assert.equal(independentResult.ok, true)
 })

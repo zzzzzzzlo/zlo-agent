@@ -395,25 +395,154 @@ export class BraveSearch implements SearchProvider {
   }
 }
 
+const deepSeekToolsOrigin = 'https://api.deepseek.com'
+
+async function postDeepSeekTool(
+  path: '/v1/tools/search' | '/v1/tools/fetch',
+  apiKey: string,
+  payload: Record<string, unknown>,
+  signal: AbortSignal | undefined,
+  requestFn: typeof fetch,
+  maxBytes: number,
+): Promise<unknown> {
+  if (!/^[!-~]{8,512}$/u.test(apiKey)) throw new WebFailure('policy')
+  const timeout = AbortSignal.timeout(12_000)
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+  let response: Response
+  try {
+    response = await requestFn(deepSeekToolsOrigin + path, {
+      method: 'POST',
+      redirect: 'error',
+      signal: combined,
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+    })
+  } catch {
+    throw new WebFailure(combined.aborted ? 'timeout' : 'network')
+  }
+  if (response.status === 429) throw new WebFailure('rate_limit')
+  if (!response.ok) throw new WebFailure('response')
+  const text = await response.text()
+  if (Buffer.byteLength(text) > maxBytes) throw new WebFailure('limit')
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new WebFailure('response')
+  }
+}
+
+export class DeepSeekSearch implements SearchProvider {
+  readonly #apiKey: string
+  readonly #request: typeof fetch
+
+  constructor(apiKey: string, requestFn: typeof fetch = fetch) {
+    this.#apiKey = apiKey
+    this.#request = requestFn
+  }
+
+  async search(query: string, limit: number, signal?: AbortSignal): Promise<SearchHit[]> {
+    const parsed = await postDeepSeekTool(
+      '/v1/tools/search',
+      this.#apiKey,
+      { query: query.slice(0, 128), count: limit, need_content: false },
+      signal,
+      this.#request,
+      512 * 1024,
+    ) as Record<string, unknown> | unknown[]
+    const rawList = Array.isArray(parsed) ? parsed
+      : Array.isArray(parsed?.results) ? parsed.results
+        : Array.isArray(parsed?.data) ? parsed.data
+          : parsed?.web && typeof parsed.web === 'object' && Array.isArray((parsed.web as { results?: unknown[] }).results)
+            ? (parsed.web as { results: unknown[] }).results
+            : undefined
+    if (!rawList) throw new WebFailure('response')
+    return rawList.slice(0, limit).flatMap(item => {
+      if (!item || typeof item !== 'object') return []
+      const record = item as Record<string, unknown>
+      const url = typeof record.url === 'string' ? record.url : typeof record.link === 'string' ? record.link : undefined
+      const title = typeof record.title === 'string' ? record.title : url
+      if (!url || !title) return []
+      const rawSnippet = typeof record.snippet === 'string' ? record.snippet
+        : typeof record.summary === 'string' ? record.summary
+          : typeof record.content === 'string' ? record.content : ''
+      return [{ title: cleanWebText(title, 256), url, snippet: cleanWebText(rawSnippet, 512), source: 'DeepSeek Search' }]
+    })
+  }
+}
+
+export interface WebFetcher {
+  fetch(url: URL, signal?: AbortSignal): Promise<{ title?: string; text: string; truncated: boolean }>
+}
+
+export class DeepSeekFetch implements WebFetcher {
+  readonly #apiKey: string
+  readonly #request: typeof fetch
+
+  constructor(apiKey: string, requestFn: typeof fetch = fetch) {
+    this.#apiKey = apiKey
+    this.#request = requestFn
+  }
+
+  async fetch(url: URL, signal?: AbortSignal): Promise<{ title?: string; text: string; truncated: boolean }> {
+    const parsed = await postDeepSeekTool(
+      '/v1/tools/fetch',
+      this.#apiKey,
+      { url: url.href },
+      signal,
+      this.#request,
+      1024 * 1024,
+    ) as Record<string, unknown>
+    const rawText = typeof parsed?.content === 'string' ? parsed.content
+      : typeof parsed?.markdown === 'string' ? parsed.markdown
+        : typeof parsed?.text === 'string' ? parsed.text : undefined
+    if (rawText === undefined) throw new WebFailure('response')
+    const title = typeof parsed.title === 'string' && parsed.title.trim() ? cleanWebText(parsed.title, 256) : undefined
+    const text = cleanWebText(rawText, 12_000)
+    return { ...(title ? { title } : {}), text, truncated: rawText.length > text.length }
+  }
+}
+
 class WebQuota {
+  readonly #maxPerMinute: number
+  readonly #maxConcurrent: number
   #started: number[] = []
   #active = 0
+
+  constructor(options: { maxPerMinute?: number; maxConcurrent?: number } = {}) {
+    this.#maxPerMinute = options.maxPerMinute ?? 30
+    this.#maxConcurrent = options.maxConcurrent ?? 6
+  }
 
   async run<T>(work: () => Promise<T>): Promise<T> {
     const now = Date.now()
     this.#started = this.#started.filter(start => now - start < 60_000)
-    if (this.#started.length >= 12 || this.#active >= 2) throw new WebFailure('rate_limit')
+    if (this.#started.length >= this.#maxPerMinute || this.#active >= this.#maxConcurrent) throw new WebFailure('rate_limit')
     this.#started.push(now)
     this.#active++
     try { return await work() } finally { this.#active-- }
   }
 }
-const quota = new WebQuota()
 
-export function createWebTools(_workspace: CodingWorkspace, options: { client?: WebClient; provider?: SearchProvider } = {}): WorkspaceTool[] {
+export function createWebTools(_workspace: CodingWorkspace, options: {
+  client?: WebClient
+  provider?: SearchProvider
+  fetcher?: WebFetcher
+  rateLimit?: { maxPerMinute?: number; maxConcurrent?: number }
+} = {}): WorkspaceTool[] {
   const client = options.client ?? publicWeb
+  const quota = new WebQuota(options.rateLimit)
   const braveKey = process.env.ZLO_AGENT_BRAVE_SEARCH_API_KEY
-  const provider = options.provider ?? (braveKey ? new BraveSearch(braveKey) : new HackerNewsSearch(client))
+  const deepSeekKey = process.env.DEEPSEEK_API_KEY
+  const provider = options.provider ?? (
+    braveKey ? new BraveSearch(braveKey)
+      : deepSeekKey ? new DeepSeekSearch(deepSeekKey)
+        : new HackerNewsSearch(client)
+  )
+  const fetcher = options.fetcher ?? (options.client ? undefined : deepSeekKey ? new DeepSeekFetch(deepSeekKey) : undefined)
   const isKeylessFallback = provider instanceof HackerNewsSearch
   const policy = { delegation: 'explicit', approval: 'network', targets: () => [] } as const
   const errors: Record<FailureCode, string> = {
@@ -422,7 +551,7 @@ export function createWebTools(_workspace: CodingWorkspace, options: { client?: 
     network: 'Public network request failed',
     response: 'Public server returned an unsupported response',
     limit: 'Public server response exceeded the size limit',
-    rate_limit: 'Public web rate or concurrency limit exceeded (max 12 requests/minute, 2 concurrent). Wait briefly and retry.',
+    rate_limit: 'Public web rate or concurrency limit exceeded. Wait briefly and retry.',
   }
   async function run(signal: AbortSignal | undefined, validate: () => void, work: () => Promise<unknown>): Promise<unknown> {
     if (signal?.aborted) return { ok: false, error: errors.timeout }
@@ -489,6 +618,10 @@ export function createWebTools(_workspace: CodingWorkspace, options: { client?: 
         if (!input || typeof input !== 'object' || !('url' in input) || typeof input.url !== 'string') throw new WebFailure('policy')
         url = publicWebUrl(input.url)
       }, async () => {
+        if (fetcher) {
+          const fetched = await fetcher.fetch(url, signal)
+          return { ok: true, untrusted: true, url: webSourceUrl(url), source: url.hostname, ...fetched }
+        }
         const response = await client.get(url.href, { signal })
         const mime = response.contentType.toLowerCase().split(';')[0].trim()
         const body = response.body.toString('utf8')

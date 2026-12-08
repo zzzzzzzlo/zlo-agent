@@ -129,6 +129,13 @@ function teamSessionStorageKey(identityKey: string, provider: string, cwd: strin
   return 'session-' + createHash('sha256').update(JSON.stringify([identityKey, provider, cwd])).digest('hex')
 }
 
+function rejectionDetail(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.trim()) {
+    return `${fallback}: ${error.message.trim().slice(0, 240)}`
+  }
+  return fallback
+}
+
 function receiptId(id: string): string {
   return createHash('sha256').update(id).digest('hex').slice(0, 32)
 }
@@ -755,8 +762,8 @@ export class MultiAgentOrchestrator {
                 }
               }
               return { ok: false, nodeId: child.id, error: 'Worker interrupted' }
-            } catch {
-              return { ok: false, error: 'Delegation rejected by task scope or budget' }
+            } catch (error) {
+              return { ok: false, error: rejectionDetail(error, 'Delegation rejected by task scope or budget') }
             }
           }))
 
@@ -1455,9 +1462,9 @@ export class MultiAgentOrchestrator {
                 }
               }
             }
-          } catch {
+          } catch (error) {
             if (begun) this.#tasks.finishTool(event, operationId, 'failed')
-            return { ok: false, error: 'Delegation rejected by task scope or budget' }
+            return { ok: false, error: rejectionDetail(error, 'Delegation rejected by task scope or budget') }
           }
           this.#tasks.finishTool(event, operationId, result?.resultStatus === 'succeeded' ? 'succeeded' : 'failed')
           return result ? { ok: result.resultStatus === 'succeeded', nodeId: node.id, ...result } : { ok: false, nodeId: node.id, error: 'Worker interrupted' }
@@ -1566,8 +1573,8 @@ export class MultiAgentOrchestrator {
             .map(node => nodeEventKey(node)))
           const handoff = handoffs(finished)
           return { ok: handoff.every(node => node.status === 'succeeded'), planVersion: latest.planVersion, nodes: handoff }
-        } catch {
-          return { ok: false, error: 'Plan rejected by task scope, dependency, or budget' }
+        } catch (error) {
+          return { ok: false, error: rejectionDetail(error, 'Plan rejected by task scope, dependency, or budget') }
         }
       }))
 
@@ -1654,8 +1661,8 @@ export class MultiAgentOrchestrator {
             ackRootNodes([nodeEventKey(updatedNode)])
           }
           return { ok: true, planVersion: latest.planVersion, nodes: handoffs(updatedNode ? [updatedNode] : []) }
-        } catch {
-          return { ok: false, error: 'Replan rejected by task scope, version, or budget' }
+        } catch (error) {
+          return { ok: false, error: rejectionDetail(error, 'Replan rejected by task scope, version, or budget') }
         }
       }))
       if (this.#capabilities.enabled('inspect_task_dag')) tools.push(inspectDagTool(query => Promise.resolve(this.#inspectDag(task.id, query))))
@@ -1886,9 +1893,23 @@ export class MultiAgentOrchestrator {
           const constraints = await Promise.all(instructions.map(async ({ text }) =>
             'Additional user instruction: ' + await frameInstruction(this.#judgment, event, task.goal, text, signal)))
           const turnPromptCursor = this.#db.eventCursor(task.id)
+          const rootFallbackScopes = (() => {
+            const scopes = new Set<string>([legacyMemoryScope(task, session.route)])
+            const teamKeys = new Set<string>([
+              ...(task.conversationId ? (this.#db.get<string[]>('conversation-memory-teams', task.conversationId) ?? []) : []),
+              ...(this.#db.get<string[]>('workspace-memory-teams', memoryScope(task, session.route)) ?? []),
+            ])
+            for (const node of this.#tasks.nodesByParent(task.id, task.rootNodeId)) {
+              if (node.teamKey) teamKeys.add(node.teamKey)
+            }
+            for (const teamKey of teamKeys) {
+              scopes.add(teamMemoryScope(task, teamKey))
+            }
+            return [...scopes]
+          })()
           const prompt = await this.#context.build(event, {
             scope: memoryScope(task, session.route),
-            fallbackScopes: [legacyMemoryScope(task, session.route)],
+            fallbackScopes: rootFallbackScopes,
             includePlaybook: true,
             goal: nextPrompt, judgmentGoal: task.goal,
             constraints,
